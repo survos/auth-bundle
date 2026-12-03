@@ -46,9 +46,10 @@ final class OidcLoginSecurityTest extends TestCase
     }
 
     /** @return list<array> the security configs after the bundle's prepend, prepended one first */
-    public static function project(array $config, ?array $appSecurity = null): array
+    public static function project(array $config, ?array $appSecurity = null, string $environment = 'prod'): array
     {
         $builder = new ContainerBuilder();
+        $builder->setParameter('kernel.environment', $environment);
         $builder->registerExtension(new SecurityExtension());
         $extension = (new SurvosAuthBundle())->getContainerExtension();
         $builder->registerExtension($extension);
@@ -133,16 +134,57 @@ final class OidcLoginSecurityTest extends TestCase
         self::assertSame(['survos_resource', 'survos_oidc'], array_keys($prepended['providers']));
     }
 
+    public function testEnabledWithoutAClientUsesTheSharedDevClientInDevAndTest(): void
+    {
+        foreach (['dev', 'test'] as $environment) {
+            $login = self::project(['oidc' => ['enabled' => true]], null, $environment)[0]['firewalls']['main']['oidc_login'];
+
+            self::assertSame(SurvosAuthBundle::SURVOS_DEV_OIDC_ISSUER, $login['provider_uri'], $environment);
+            self::assertSame('https://auth.survos.com/application/o/survos-dev/', $login['provider_uri']);
+            self::assertSame('survos-dev', $login['client_id']);
+            self::assertSame(['none' => true], $login['client_authentication'], 'public client: PKCE, no secret');
+        }
+    }
+
+    public function testProductionNeverFallsBackToTheDevClient(): void
+    {
+        foreach (['prod', 'staging'] as $environment) {
+            $login = self::project(['oidc' => ['enabled' => true]], null, $environment)[0]['firewalls']['main']['oidc_login'];
+
+            self::assertSame('%env(OIDC_ISSUER)%', $login['provider_uri'], $environment);
+            self::assertSame('%env(OIDC_CLIENT_ID)%', $login['client_id']);
+            self::assertSame(['client_secret_basic' => '%env(OIDC_CLIENT_SECRET)%'], $login['client_authentication']);
+        }
+    }
+
+    public function testAnExplicitClientWinsInEveryEnvironment(): void
+    {
+        foreach (['dev', 'prod'] as $environment) {
+            $login = self::project(self::oidc(), null, $environment)[0]['firewalls']['main']['oidc_login'];
+
+            self::assertSame(self::ISSUER, $login['provider_uri'], $environment);
+            self::assertSame('showcase-app', $login['client_id']);
+            self::assertSame(['client_secret_basic' => 'secret'], $login['client_authentication']);
+        }
+    }
+
+    public function testIssuerWithoutClientIdFails(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        self::project(['oidc' => ['enabled' => true, 'issuer' => self::ISSUER]], null, 'dev');
+    }
+
     public function testSymfonyCompilesTheMergedFirewall(): void
     {
-        $kernel = new OidcLoginKernel('test', true);
-        $kernel->boot();
-        try {
-            $container = $kernel->getContainer();
-            $firewalls = $container->getParameter('security.firewalls');
-            self::assertSame(['dev', 'main'], $firewalls, 'dev still matches before main');
-        } finally {
-            $kernel->shutdown();
+        // test: the survos-dev public client; prod: the OIDC_* environment variables, unresolved at compile time
+        foreach (['test', 'prod'] as $environment) {
+            $kernel = new OidcLoginKernel($environment, true);
+            $kernel->boot();
+            try {
+                self::assertSame(['dev', 'main'], $kernel->getContainer()->getParameter('security.firewalls'), 'dev still matches before main');
+            } finally {
+                $kernel->shutdown();
+            }
         }
     }
 }
@@ -159,7 +201,7 @@ final class OidcLoginKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return ($_SERVER['AUTH_TEST_CACHE'] ?? sys_get_temp_dir().'/survos-resource-tests').'/oidc-login-'.getmypid();
+        return ($_SERVER['AUTH_TEST_CACHE'] ?? sys_get_temp_dir().'/survos-resource-tests').'/oidc-login-'.$this->environment.'-'.getmypid();
     }
 
     public function getLogDir(): string
@@ -170,7 +212,7 @@ final class OidcLoginKernel extends Kernel
     protected function configureContainer(ContainerConfigurator $container): void
     {
         $container->extension('framework', ['secret' => 'test-only', 'router' => ['utf8' => true], 'http_client' => true, 'session' => true]);
-        $configs = OidcLoginSecurityTest::project(OidcLoginSecurityTest::oidc(['refresh_access_token' => true, 'enable_end_session' => true]));
+        $configs = OidcLoginSecurityTest::project(['oidc' => ['enabled' => true, 'refresh_access_token' => true, 'enable_end_session' => true]], null, $this->environment);
         foreach ($configs as $security) {
             $container->extension('security', $security);
         }

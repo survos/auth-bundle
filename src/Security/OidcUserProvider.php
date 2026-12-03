@@ -35,7 +35,7 @@ final class OidcUserProvider implements AttributesBasedUserProviderInterface
         private readonly OidcUserResolver $oidcUserResolver,
         private readonly EntityManagerInterface $entityManager,
         private readonly string $userClass,
-        private readonly string $providerKey = 'keycloak',
+        private readonly string $providerKey = 'authentik',
         private readonly string $identifierProperty = 'email',
     ) {
     }

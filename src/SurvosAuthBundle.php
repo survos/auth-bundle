@@ -189,14 +189,15 @@ class SurvosAuthBundle extends AbstractSurvosBundle
                 ->end()
             ->end()
             ->arrayNode('oidc')
-                ->info('Browser single sign-on with Symfony 8.2\'s native oidc_login (Keycloak, authentik). With an issuer, the bundle adds oidc_login to "firewall", using OidcUserProvider; without one, nothing changes and OidcUserProvider can still be named in security.yaml.')
+                ->info('Browser single sign-on with Symfony 8.2\'s native oidc_login (Authentik at auth.survos.com; Keycloak works too). When enabled, the bundle adds oidc_login to "firewall", using OidcUserProvider. Without issuer and client_id it uses the shared survos-dev client in the dev and test environments, and %env(OIDC_ISSUER)%, %env(OIDC_CLIENT_ID)%, %env(OIDC_CLIENT_SECRET)% everywhere else: production never falls back to the dev client.')
                 ->addDefaultsIfNotSet()
                 ->children()
-                    ->scalarNode('issuer')->defaultNull()->info('OIDC issuer URL, e.g. https://sso.example.com/realms/survos. Null: do not touch security.')->end()
-                    ->scalarNode('client_id')->defaultNull()->end()
-                    ->scalarNode('client_secret')->defaultNull()->info('Sent as client_secret_basic. Null: a public client using PKCE only.')->end()
+                    ->booleanNode('enabled')->defaultFalse()->info('Add oidc_login to the firewall. Setting an issuer enables it too.')->end()
+                    ->scalarNode('issuer')->defaultNull()->info('OIDC issuer URL, e.g. https://auth.survos.com/application/o/<slug>/. Null: the survos-dev client in dev/test, %env(OIDC_ISSUER)% elsewhere.')->end()
+                    ->scalarNode('client_id')->defaultNull()->info('Null: survos-dev in dev/test, %env(OIDC_CLIENT_ID)% elsewhere.')->end()
+                    ->scalarNode('client_secret')->defaultNull()->info('Sent as client_secret_basic. Null with an explicit client_id: a public client using PKCE only. Null without one: %env(OIDC_CLIENT_SECRET)% outside dev/test.')->end()
                     ->arrayNode('scopes')->scalarPrototype()->end()->defaultValue(['openid', 'email', 'profile'])->end()
-                    ->scalarNode('provider_key')->defaultValue('keycloak')->cannotBeEmpty()->info('Key of the OIDC subject in the user\'s identifiers. The subject differs per Keycloak realm.')->end()
+                    ->scalarNode('provider_key')->defaultValue('authentik')->cannotBeEmpty()->info('Key of the OIDC subject in the user\'s identifiers, e.g. "authentik" or "keycloak".')->end()
                     ->scalarNode('identifier_property')->defaultValue('email')->cannotBeEmpty()->info('User property OidcUserProvider looks users up by outside oidc_login (session refresh, remember-me).')->end()
                     ->scalarNode('firewall')->defaultValue('main')->cannotBeEmpty()->info('Existing firewall to add oidc_login to.')->end()
                     ->booleanNode('refresh_access_token')->defaultFalse()->end()
@@ -239,17 +240,14 @@ class SurvosAuthBundle extends AbstractSurvosBundle
      */
     private function oidcLoginSecurity(array $config, ContainerBuilder $builder, ?array $security): ?array
     {
-        $oidc = $config['oidc'];
-        if (null === $oidc['issuer'] || '' === $oidc['issuer']) {
+        $oidc = $this->resolveOidcClient($config['oidc'], (string) ($builder->hasParameter('kernel.environment') ? $builder->getParameter('kernel.environment') : 'prod'));
+        if (null === $oidc) {
             return $security;
         }
         if (!class_exists(\Symfony\Bundle\SecurityBundle\DependencyInjection\Security\Factory\OidcLoginFactory::class)) {
             throw new \LogicException('survos_auth.oidc requires Symfony Security 8.2+, which ships oidc_login. Run "composer require symfony/security-bundle:^8.2".');
         }
         self::requireJwtLibrary('survos_auth.oidc');
-        if (null === $oidc['client_id'] || '' === $oidc['client_id']) {
-            throw new \InvalidArgumentException('survos_auth.oidc.client_id is required when survos_auth.oidc.issuer is set.');
-        }
 
         $firewalls = [];
         foreach ($builder->getExtensionConfig('security') as $securityConfig) {
@@ -285,6 +283,40 @@ class SurvosAuthBundle extends AbstractSurvosBundle
         $security['firewalls'] = ($security['firewalls'] ?? []) + $firewalls;
 
         return $security;
+    }
+
+    /** The shared Authentik client every app uses in dev and test: public, PKCE, no secret to distribute. */
+    public const SURVOS_DEV_OIDC_ISSUER = 'https://auth.survos.com/application/o/survos-dev/';
+    public const SURVOS_DEV_OIDC_CLIENT_ID = 'survos-dev';
+    /** Environments that may fall back to the survos-dev client. Never prod. */
+    public const SURVOS_DEV_OIDC_ENVIRONMENTS = ['dev', 'test'];
+
+    /**
+     * The client oidc_login uses, or null when OIDC login is off.
+     *
+     * An app that names neither issuer nor client gets the shared survos-dev client in dev and test, and
+     * its own client from OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in every other environment.
+     */
+    private function resolveOidcClient(array $oidc, string $environment): ?array
+    {
+        $issuer = '' === $oidc['issuer'] ? null : $oidc['issuer'];
+        $clientId = '' === $oidc['client_id'] ? null : $oidc['client_id'];
+        if (!$oidc['enabled'] && null === $issuer) {
+            return null;
+        }
+        if ((null === $issuer) !== (null === $clientId)) {
+            throw new \InvalidArgumentException('Set both survos_auth.oidc.issuer and survos_auth.oidc.client_id, or neither (the survos-dev client in dev/test, OIDC_ISSUER/OIDC_CLIENT_ID/OIDC_CLIENT_SECRET elsewhere).');
+        }
+        if (null === $issuer) {
+            if (\in_array($environment, self::SURVOS_DEV_OIDC_ENVIRONMENTS, true)) {
+                [$issuer, $clientId, $oidc['client_secret']] = [self::SURVOS_DEV_OIDC_ISSUER, self::SURVOS_DEV_OIDC_CLIENT_ID, null];
+            } else {
+                [$issuer, $clientId] = ['%env(OIDC_ISSUER)%', '%env(OIDC_CLIENT_ID)%'];
+                $oidc['client_secret'] ??= '%env(OIDC_CLIENT_SECRET)%';
+            }
+        }
+
+        return ['issuer' => $issuer, 'client_id' => $clientId] + $oidc;
     }
 
     /** web-token/jwt-library is only suggested: fail at compile time, with the fix, when a config needs it. */
