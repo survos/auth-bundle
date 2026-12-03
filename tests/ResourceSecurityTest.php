@@ -76,6 +76,16 @@ final class ResourceSecurityTest extends TestCase
         self::assertSame([], self::project(self::configuration(['enabled' => false])));
     }
 
+    public function testAccessTokenTypeIsEnforcedPerAuthority(): void
+    {
+        $handler = static fn (array $config): bool => self::project($config)[0]['firewalls']['corpus']['access_token']['token_handler']['oidc']['enforce_at_jwt_type'];
+
+        self::assertTrue($handler(self::configuration()), 'at+jwt stays the default');
+        $keycloak = self::configuration();
+        $keycloak['authorities']['test']['enforce_at_jwt_type'] = false;
+        self::assertFalse($handler($keycloak), 'Keycloak types its access tokens JWT');
+    }
+
     public function testUnknownAuthorityFailsCompilation(): void
     {
         $this->expectException(\InvalidArgumentException::class);

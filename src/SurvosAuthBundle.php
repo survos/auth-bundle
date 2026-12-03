@@ -97,6 +97,10 @@ class SurvosAuthBundle extends AbstractSurvosBundle
             ->setArgument('$userClass', $config['user_class']);
         $builder->autowire(Service\OidcUserResolver::class)
             ->setArgument('$userClass', $config['user_class']);
+        $builder->autowire(Security\OidcUserProvider::class)
+            ->setArgument('$userClass', $config['user_class'])
+            ->setArgument('$providerKey', $config['oidc']['provider_key'])
+            ->setArgument('$identifierProperty', $config['oidc']['identifier_property']);
 
         $definition = $builder->autowire(Authenticator::class)
             ->setAutowired(true)
@@ -158,6 +162,9 @@ class SurvosAuthBundle extends AbstractSurvosBundle
         $children
             ->arrayNode('authorities')->useAttributeAsKey('name')->arrayPrototype()->children()
                 ->stringNode('issuer')->isRequired()->cannotBeEmpty()->end()
+                ->booleanNode('enforce_at_jwt_type')->defaultTrue()
+                    ->info('Require access tokens typed "at+jwt" (RFC 9068). Keycloak types its access tokens "JWT": set false for a Keycloak authority.')
+                ->end()
             ->end()->end()->end()
             ->arrayNode('resources')->useAttributeAsKey('name')->arrayPrototype()->children()
                 ->booleanNode('enabled')->defaultTrue()->end()
@@ -181,6 +188,22 @@ class SurvosAuthBundle extends AbstractSurvosBundle
                     ->end()
                 ->end()
             ->end()
+            ->arrayNode('oidc')
+                ->info('Browser single sign-on with Symfony 8.2\'s native oidc_login (Keycloak, authentik). With an issuer, the bundle adds oidc_login to "firewall", using OidcUserProvider; without one, nothing changes and OidcUserProvider can still be named in security.yaml.')
+                ->addDefaultsIfNotSet()
+                ->children()
+                    ->scalarNode('issuer')->defaultNull()->info('OIDC issuer URL, e.g. https://sso.example.com/realms/survos. Null: do not touch security.')->end()
+                    ->scalarNode('client_id')->defaultNull()->end()
+                    ->scalarNode('client_secret')->defaultNull()->info('Sent as client_secret_basic. Null: a public client using PKCE only.')->end()
+                    ->arrayNode('scopes')->scalarPrototype()->end()->defaultValue(['openid', 'email', 'profile'])->end()
+                    ->scalarNode('provider_key')->defaultValue('keycloak')->cannotBeEmpty()->info('Key of the OIDC subject in the user\'s identifiers. The subject differs per Keycloak realm.')->end()
+                    ->scalarNode('identifier_property')->defaultValue('email')->cannotBeEmpty()->info('User property OidcUserProvider looks users up by outside oidc_login (session refresh, remember-me).')->end()
+                    ->scalarNode('firewall')->defaultValue('main')->cannotBeEmpty()->info('Existing firewall to add oidc_login to.')->end()
+                    ->booleanNode('refresh_access_token')->defaultFalse()->end()
+                    ->booleanNode('enable_end_session')->defaultFalse()->end()
+                    ->booleanNode('backchannel_logout')->defaultFalse()->end()
+                ->end()
+            ->end()
             ->scalarNode('login_route')->defaultValue('app_login')->end()
             ->scalarNode('new_user_redirect_route')->defaultValue('oauth_profile')->end()
             ->scalarNode('production_url_base')->defaultNull()->end()
@@ -193,25 +216,98 @@ class SurvosAuthBundle extends AbstractSurvosBundle
         ->end();
     }
 
-    /** Project opt-in resource configuration onto Symfony's native security implementation. */
-    private function prependResourceSecurity(ContainerBuilder $builder): void
+    /** Project opt-in resource and OIDC login configuration onto Symfony's native security implementation. */
+    private function prependSecurity(ContainerBuilder $builder): void
     {
         $extension = $this->getContainerExtension();
         $config = (new \Symfony\Component\Config\Definition\Processor())->processConfiguration(
             $extension->getConfiguration([], $builder),
             $builder->getExtensionConfig($this->extensionAlias),
         );
+        $security = $this->resourceSecurity($config, $builder);
+        $security = $this->oidcLoginSecurity($config, $builder, $security);
+        if (null !== $security) {
+            $builder->prependExtensionConfig('security', $security);
+        }
+    }
+
+    /**
+     * Add oidc_login to an existing firewall of the application.
+     *
+     * The firewall is repeated, empty, in the application's order: a firewall first named by a prepended
+     * config is matched first, so naming only "main" would put it ahead of the "dev" firewall.
+     */
+    private function oidcLoginSecurity(array $config, ContainerBuilder $builder, ?array $security): ?array
+    {
+        $oidc = $config['oidc'];
+        if (null === $oidc['issuer'] || '' === $oidc['issuer']) {
+            return $security;
+        }
+        if (!class_exists(\Symfony\Bundle\SecurityBundle\DependencyInjection\Security\Factory\OidcLoginFactory::class)) {
+            throw new \LogicException('survos_auth.oidc requires Symfony Security 8.2+, which ships oidc_login. Run "composer require symfony/security-bundle:^8.2".');
+        }
+        self::requireJwtLibrary('survos_auth.oidc');
+        if (null === $oidc['client_id'] || '' === $oidc['client_id']) {
+            throw new \InvalidArgumentException('survos_auth.oidc.client_id is required when survos_auth.oidc.issuer is set.');
+        }
+
+        $firewalls = [];
+        foreach ($builder->getExtensionConfig('security') as $securityConfig) {
+            foreach (array_keys($securityConfig['firewalls'] ?? []) as $name) {
+                $firewalls[$name] = [];
+            }
+        }
+        $name = $oidc['firewall'];
+        if (!array_key_exists($name, $firewalls)) {
+            throw new \InvalidArgumentException(sprintf('survos_auth.oidc.firewall "%s" is not a firewall of security.yaml.', $name));
+        }
+
+        $login = [
+            'provider_uri' => $oidc['issuer'],
+            'client_id' => $oidc['client_id'],
+            'client_authentication' => null === $oidc['client_secret'] ? ['none' => true] : ['client_secret_basic' => $oidc['client_secret']],
+            'scope' => $oidc['scopes'],
+            'provider' => 'survos_oidc',
+        ];
+        if ($oidc['refresh_access_token']) {
+            $login['refresh_access_token'] = true;
+        }
+        if ($oidc['enable_end_session']) {
+            $login['enable_end_session'] = true;
+        }
+        if ($oidc['backchannel_logout']) {
+            $login['backchannel_logout'] = true;
+        }
+        $firewalls[$name] = ['oidc_login' => $login];
+
+        $security ??= [];
+        $security['providers']['survos_oidc'] = ['id' => Security\OidcUserProvider::class];
+        $security['firewalls'] = ($security['firewalls'] ?? []) + $firewalls;
+
+        return $security;
+    }
+
+    /** web-token/jwt-library is only suggested: fail at compile time, with the fix, when a config needs it. */
+    private static function requireJwtLibrary(string $option): void
+    {
+        if (!class_exists(\Jose\Component\Core\AlgorithmManager::class)) {
+            throw new \LogicException(sprintf('%s needs web-token/jwt-library to verify tokens. Run "composer require web-token/jwt-library".', $option));
+        }
+    }
+
+    private function resourceSecurity(array $config, ContainerBuilder $builder): ?array
+    {
         if ([] === $config['resources']) {
-            return;
+            return null;
         }
         $resources = array_filter($config['resources'], static fn (array $resource): bool => $resource['enabled']);
         if ([] === $resources) {
-            return;
+            return null;
         }
-        if (!class_exists(\Symfony\Component\Security\Http\Authorization\OAuth2ScopeVoter::class)
-            || !class_exists(\Jose\Component\Core\AlgorithmManager::class)) {
-            throw new \LogicException('survos_auth.resources requires Symfony Security 8.2+ and web-token/jwt-library ^4. Install these before enabling resource authentication.');
+        if (!class_exists(\Symfony\Component\Security\Http\Authorization\OAuth2ScopeVoter::class)) {
+            throw new \LogicException('survos_auth.resources requires Symfony Security 8.2+. Run "composer require symfony/security-bundle:^8.2".');
         }
+        self::requireJwtLibrary('survos_auth.resources');
 
         $security = ['providers' => ['survos_resource' => ['id' => Security\ResourceUserProvider::class]], 'firewalls' => [], 'access_control' => []];
         foreach ($resources as $name => $resource) {
@@ -247,7 +343,7 @@ class SurvosAuthBundle extends AbstractSurvosBundle
                         'issuers' => [$issuer],
                         'audience' => $resource['audiences'],
                         'algorithms' => ['RS256'],
-                        'enforce_at_jwt_type' => true,
+                        'enforce_at_jwt_type' => $config['authorities'][$resource['authority']]['enforce_at_jwt_type'],
                         'discovery' => ['base_uri' => [rtrim($issuer, '/').'/'], 'check_issuer' => [rtrim($issuer, '/').'/' => $issuer]],
                     ]],
                     'resource_metadata' => [
@@ -260,14 +356,15 @@ class SurvosAuthBundle extends AbstractSurvosBundle
             $security['access_control'][] = ['path' => '^'.preg_quote('/.well-known/oauth-protected-resource'.$path, '#').'$', 'roles' => 'PUBLIC_ACCESS'];
             $security['access_control'][] = ['path' => '^'.preg_quote($path, '#').'$', 'roles' => 'OAUTH2_SCOPE('.implode(' ', $resource['required_scopes']).')'];
         }
-        $builder->prependExtensionConfig('security', $security);
+
+        return $security;
     }
 
     // (removed duplicate loadExtension; logic is in the main method above)
 
     public function prependExtension(ContainerConfigurator $container, ContainerBuilder $builder): void
     {
-        $this->prependResourceSecurity($builder);
+        $this->prependSecurity($builder);
 
         if ($builder->hasExtension('knpu_oauth2_client')) {
             $providers = [];

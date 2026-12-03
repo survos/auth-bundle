@@ -33,13 +33,25 @@ final class UserCreateCommand
 
     private function hashPassword(string $plainTextPassword, $user): string
     {
+        // Already a bcrypt/argon2 hash (e.g. from a script creating many test users with one password):
+        // store it as given rather than hashing again, which is slow on purpose.
+        if (self::isPasswordHash($plainTextPassword)) {
+            return $plainTextPassword;
+        }
+
         return $this->cache->get($plainTextPassword, fn (CacheItem $item) => $this->passwordEncoder->hashPassword($user, $plainTextPassword));
+    }
+
+    public static function isPasswordHash(string $password): bool
+    {
+        // The whole hash, not just a prefix: a plain password that merely starts with "$argon2id$" is hashed.
+        return 1 === preg_match('~^(\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}|\$argon2id?\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+)$~D', $password);
     }
 
     public function __invoke(
         SymfonyStyle $io,
         #[Argument('email address of account')] string $email,
-        #[Argument('Plain text password')] ?string $password = null,
+        #[Argument('Plain text password, or a bcrypt/argon2 hash to store as is')] ?string $password = null,
         #[Option('comma-delimited list of roles')] ?string $roles = null,
         #[Option('Update password')] bool $changePassword = false,
         #[Option('username (defaults to email)')] ?string $username = null,

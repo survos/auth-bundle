@@ -123,41 +123,81 @@ approval remain the host application's responsibility. Configure `login_route` (
 `app_login`) and `new_user_redirect_route` for the host app. The callback must be handled
 by `Survos\AuthBundle\Security\Authenticator` on the firewall.
 
-## Single sign-on with Symfony's `oidc_login`
+## Single sign-on with Symfony's `oidc_login` (Keycloak)
 
-Symfony 8.2's `oidc_login` authenticator (against our authentik, auth.survos.com) calls the
-firewall's user provider with the OIDC subject as identifier and every claim as attributes.
-`OidcUserResolver` turns those claims into an app user: the subject goes into `identifiers`
-like any provider's, and an account that predates SSO is linked by email the first time,
-but only when the provider says `email_verified: true` (our authentik vouches for its
-addresses; never trust that claim from an IdP you do not run).
+Our identity provider is Keycloak, used through Symfony 8.2's native `oidc_login` for browser
+login and the `access_token` OIDC handler for APIs. Both need `web-token/jwt-library`, which the
+bundle only suggests: `composer require web-token/jwt-library` (the container fails with that
+hint when `oidc` or `resources` is configured without it).
 
-```php
-final class UserProvider implements AttributesBasedUserProviderInterface
-{
-    public function __construct(private EntityManagerInterface $em, private OidcUserResolver $oidcUserResolver) {}
-
-    public function loadUserByIdentifier(string $identifier, array $attributes = []): UserInterface
-    {
-        return OidcUserResolver::isOidcLogin($attributes)
-            ? $this->oidcUserResolver->resolve('authentik', $attributes)
-            : $this->em->getRepository(User::class)->findOneBy(['email' => $identifier]) ?? throw new UserNotFoundException();
-    }
-}
-```
+Give `survos_auth.oidc` an issuer and the bundle adds `oidc_login` to an existing firewall of
+your `security.yaml`, keeping its other authenticators (`form_login`, `DevAutoLoginAuthenticator`)
+and the order of your firewalls:
 
 ```yaml
-# security.yaml, main firewall; routes come from the `security.route_loader` import
-oidc_login:
-    provider_uri: '%env(OIDC_PROVIDER_URI)%'   # https://auth.survos.com/application/o/<app>/
-    client_id: '%env(OIDC_CLIENT_ID)%'
-    client_authentication:
-        client_secret_basic: '%env(OIDC_CLIENT_SECRET)%'
-    scope: [openid, email, profile]
+# config/packages/survos_auth.yaml
+survos_auth:
+    oidc:
+        issuer: '%env(OIDC_ISSUER)%'          # https://sso.survos.com/realms/survos (local: http://localhost:8180/realms/showcase)
+        client_id: '%env(OIDC_CLIENT_ID)%'
+        client_secret: '%env(OIDC_CLIENT_SECRET)%'   # null: public client, PKCE only
+        # scopes: [openid, email, profile]
+        # provider_key: keycloak    # key of the subject in User::$identifiers
+        # firewall: main
+        # refresh_access_token: true
+        # enable_end_session: true  # log out of Keycloak too
+        # backchannel_logout: true  # Keycloak ends the session here when it ends there
 ```
 
-The subject differs per authentik instance, so a user linked against a local authentik will
-not log in against auth.survos.com until that `identifiers` entry is removed.
+Without an issuer nothing changes, so sites that do not opt in are unaffected. With several
+authenticators on the firewall, set its `entry_point` (e.g. `form_login`). Routes for the
+callback and back-channel logout come from the `security.route_loader` import.
+
+The firewall's `oidc_login` uses `Survos\AuthBundle\Security\OidcUserProvider`, which hands the
+claims to `OidcUserResolver`: users are found by the Keycloak subject stored in `identifiers`
+under `provider_key`, created on first login, and an account that predates SSO is linked by
+email the first time only when Keycloak says `email_verified: true`. Outside `oidc_login` it
+looks users up by `identifier_property` (default `email`). Put account status checks (inactive,
+banned) in a user checker. Apps configuring `oidc_login` by hand can use the same provider
+instead of writing their own:
+
+```yaml
+security:
+    providers:
+        app_users: { id: Survos\AuthBundle\Security\OidcUserProvider }
+```
+
+Things to know:
+
+- The subject differs per Keycloak realm (and per authentik instance). Users moving between
+  realms re-link by verified email; a stale `identifiers` entry for the same `provider_key`
+  blocks that until it is removed.
+- Only trust `email_verified` from a provider you run. In Keycloak, do not let identity provider
+  mappers mark brokered emails verified unless the upstream verified them ("Trust Email" only
+  for providers like Google that do).
+- For Google, GitHub and other social logins, configure them as identity providers in
+  Keycloak (Identity Providers → Google/GitHub) rather than as `providers` here via
+  knpu/oauth2-client: one login then covers every site, and the app only knows Keycloak.
+  The knpu-based `providers` keep working for sites that use them.
+
+### APIs: Keycloak access tokens
+
+Keycloak types its access tokens `JWT`, not `at+jwt` (RFC 9068), so turn that check off for a
+Keycloak authority used by `resources`:
+
+```yaml
+survos_auth:
+    authorities:
+        keycloak:
+            issuer: 'https://sso.survos.com/realms/survos'
+            enforce_at_jwt_type: false   # default true
+```
+
+### authentik (existing sites)
+
+Sites still on authentik keep working the same way; set `oidc.provider_key: authentik` and either
+let the bundle configure the firewall or keep the hand-written `oidc_login` with
+`OidcUserProvider` as its provider.
 
 Bundle regression tests from the monorepo:
 
