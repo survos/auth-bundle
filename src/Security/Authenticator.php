@@ -6,6 +6,7 @@ namespace Survos\AuthBundle\Security;
 
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Security\Authenticator\OAuth2Authenticator;
+use Survos\AuthBundle\Event\VerifiedEmailSignInEvent;
 use Survos\AuthBundle\Service\OAuthUserResolver;
 use Survos\AuthBundle\Service\VerifiedEmail;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -37,6 +38,7 @@ final class Authenticator extends OAuth2Authenticator implements AuthenticationE
         private TokenStorageInterface $tokenStorage,
         private string $newUserRedirectRoute,
         private string $loginRoute,
+        private ?\Symfony\Contracts\EventDispatcher\EventDispatcherInterface $eventDispatcher = null,
     ) {
     }
 
@@ -56,6 +58,8 @@ final class Authenticator extends OAuth2Authenticator implements AuthenticationE
         $accessToken = $this->fetchAccessToken($client);
         $identity = $client->fetchUserFromToken($accessToken);
         $verifiedEmail = $this->verifiedEmail->for($provider, $client, $accessToken, $identity);
+        $request->attributes->set('_survos_auth_verified_email', $verifiedEmail);
+        $request->attributes->set('_survos_auth_provider', $provider);
         $linkTo = null;
         if (null !== $pending) {
             $linkTo = $this->tokenStorage->getToken()?->getUser();
@@ -76,6 +80,11 @@ final class Authenticator extends OAuth2Authenticator implements AuthenticationE
 
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): Response
     {
+        $verified = $request->attributes->get('_survos_auth_verified_email');
+        $user = $token->getUser();
+        if (null !== $this->eventDispatcher && is_string($verified) && '' !== $verified && null !== $user) {
+            $this->eventDispatcher->dispatch(new VerifiedEmailSignInEvent($user, $verified, (string) $request->attributes->get('_survos_auth_provider')));
+        }
         if ($request->attributes->get('_survos_auth_linking')) {
             return new RedirectResponse($this->router->generate('auth_profile'));
         }
