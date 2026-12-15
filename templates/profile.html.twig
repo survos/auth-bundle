@@ -1,9 +1,9 @@
 {% extends 'base.html.twig' %}
 {% block title %}Account settings{% endblock %}
 {% block body %}
-<div class="container py-4" style="max-width: 640px">
-    <h1>Account settings</h1>
-    <p>{{ app.user.userIdentifier }}</p>
+<div class="container py-4" style="max-width: 720px">
+    <h1 class="mb-1">Account</h1>
+    <p class="text-secondary mb-4">{{ app.user.userIdentifier }}</p>
     <twig:auth_profile :supportsPassword="supportsPassword" :clientKeys="clientKeys" :error="error" />
 </div>
 {% endblock %}

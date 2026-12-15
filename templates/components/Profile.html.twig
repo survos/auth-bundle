@@ -1,18 +1,36 @@
 <div {{ attributes }}>
     {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
-    <section class="card card-body mb-3">
-        <h2 class="h3">Connected accounts</h2>
-        <p>These sign-in methods all use your existing account and saved items.</p>
+    {% set connected = app.user.identifiers ?? {} %}
+    {% set ways_in = connected|length + (app.user.password is defined and app.user.password ? 1 : 0) %}
+    <section class="mb-4">
+        <h2 class="h2 mb-1">Sign-in connections</h2>
+        <p class="text-secondary">Sign in with any connected account; they all open this account.</p>
         {% for key in clientKeys %}
-            {% if app.user.identifiers[key] is defined %}
-                <p>{{ key|title }} · Connected</p>
-            {% else %}
-                <form method="post" action="{{ path('oauth_link_start', {clientKey: key}) }}" class="mb-2">
-                    <input type="hidden" name="_token" value="{{ csrf_token('oauth_link_' ~ key) }}">
-                    <button class="btn btn-outline-primary">Connect {{ key|title }}</button>
-                </form>
-            {% endif %}
-        {% else %}<p>No social sign-in providers are configured.</p>{% endfor %}
+            {% set name = key == 'github' ? 'GitHub' : key|title %}
+            <div class="mb-3">
+                <div class="fw-bold mb-2">{{ name }}</div>
+                {% if connected[key] is defined %}
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="d-inline-flex align-items-center gap-2 px-4 py-2 rounded-3 border border-success bg-success-lt fw-bold">
+                            {{ ux_icon('tabler:circle-check-filled', {class: 'text-success', height: '1.25em'}) }} Connected
+                        </span>
+                        {% if ways_in > 1 %}
+                            <form method="post" action="{{ path('auth_disconnect', {clientKey: key}) }}">
+                                <input type="hidden" name="_token" value="{{ csrf_token('auth_disconnect_' ~ key) }}">
+                                <button class="btn btn-link btn-sm text-secondary p-0">Disconnect</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                {% else %}
+                    <form method="post" action="{{ path('oauth_link_start', {clientKey: key}) }}">
+                        <input type="hidden" name="_token" value="{{ csrf_token('oauth_link_' ~ key) }}">
+                        <button class="btn btn-outline-secondary px-4 py-2 fw-bold">{{ ux_icon('tabler:brand-' ~ key, {height: '1.25em', class: 'me-2'}) }}Connect</button>
+                    </form>
+                {% endif %}
+            </div>
+        {% else %}
+            <p class="text-secondary">No sign-in providers are configured.</p>
+        {% endfor %}
     </section>
     {% if supportsPassword %}
         <section class="card card-body">

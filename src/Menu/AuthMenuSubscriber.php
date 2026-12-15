@@ -12,6 +12,7 @@ use Survos\MenuBundle\MenuSlot;
 use Survos\TablerBundle\Menu\MenuBuilderTrait;
 use Survos\TablerBundle\Service\IconService;
 use Survos\TablerBundle\Service\RouteAliasService;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Routing\RouterInterface;
 
@@ -36,7 +37,17 @@ final class AuthMenuSubscriber
         private readonly ?Tunnel $tunnel = null,
         private readonly ?RequestStack $requestStack = null,
         private readonly ?string $productionUrlBase = null,
+        private readonly ?Security $security = null,
     ) {
+    }
+
+    /** The account page (sign-in connections, password) in the signed-in user's menu, ahead of Logout. */
+    #[AsMenuListener(MenuSlot::AUTH, priority: 10)]
+    public function onAuthMenu(MenuEvent $event): void
+    {
+        if (null !== $this->security?->getUser()) {
+            $this->add($event->getMenu(), 'auth_profile', label: 'Account and sign-ins', icon: 'profile');
+        }
     }
 
     #[AsMenuListener(MenuSlot::ADMIN_NAVBAR_MENU)]

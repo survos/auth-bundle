@@ -6,6 +6,7 @@ namespace Survos\AuthBundle\Controller;
 
 use Doctrine\ORM\EntityManagerInterface;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
+use Survos\AuthBundle\Traits\OAuthIdentifiersInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -65,5 +66,40 @@ final class ProfileController
             'supportsPassword' => $supportsPassword, 'error' => $error,
             'clientKeys' => $this->clients->getEnabledClientKeys(),
         ]), null === $error ? Response::HTTP_OK : Response::HTTP_UNPROCESSABLE_ENTITY);
+    }
+
+    /** Removes one sign-in connection, but never the last way into the account. */
+    #[Route('/account/disconnect/{clientKey}', name: 'auth_disconnect', methods: ['POST'])]
+    public function disconnect(Request $request, string $clientKey): Response
+    {
+        $user = $this->tokenStorage->getToken()?->getUser() ?? throw new AccessDeniedException();
+        if (!$user instanceof OAuthIdentifiersInterface || !$this->csrf->isTokenValid(new CsrfToken('auth_disconnect_'.$clientKey, $request->request->getString('_token')))) {
+            throw new AccessDeniedException('Invalid disconnect request.');
+        }
+        $identifiers = $user->getIdentifiers() ?? [];
+        if (!isset($identifiers[$clientKey])) {
+            return new RedirectResponse($this->router->generate('auth_profile'), Response::HTTP_SEE_OTHER);
+        }
+        unset($identifiers[$clientKey]);
+        $hasPassword = $user instanceof PasswordAuthenticatedUserInterface && null !== $user->getPassword();
+        if ([] === $identifiers && !$hasPassword) {
+            $request->getSession()->getFlashBag()->add('warning', \sprintf('%s is your only way to sign in. Connect another account or add a password first.', self::name($clientKey)));
+        } else {
+            $user->setIdentifiers($identifiers);
+            $this->entityManager->flush();
+            $request->getSession()->getFlashBag()->add('success', \sprintf('%s is no longer connected.', self::name($clientKey)));
+        }
+
+        return new RedirectResponse($this->router->generate('auth_profile'), Response::HTTP_SEE_OTHER);
+    }
+
+    private static function name(string $clientKey): string
+    {
+        return match ($clientKey) {
+            'github' => 'GitHub',
+            'linkedin' => 'LinkedIn',
+            'x', 'twitter' => 'X',
+            default => ucfirst($clientKey),
+        };
     }
 }
