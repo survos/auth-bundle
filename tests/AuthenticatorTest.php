@@ -12,6 +12,7 @@ use KnpU\OAuth2ClientBundle\Security\Exception\InvalidStateAuthenticationExcepti
 use PHPUnit\Framework\TestCase;
 use Survos\AuthBundle\Security\Authenticator;
 use Survos\AuthBundle\Service\OAuthUserResolver;
+use Survos\AuthBundle\Service\VerifiedEmail;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
@@ -38,6 +39,7 @@ final class AuthenticatorTest extends TestCase
         return new Authenticator(
             $registry ?? $this->createStub(ClientRegistry::class),
             new OAuthUserResolver($this->createStub(EntityManagerInterface::class), 'unused'),
+            new VerifiedEmail(),
             $router ?? $this->createStub(RouterInterface::class), new TokenStorage(), 'ink_home', 'app_login',
         );
     }

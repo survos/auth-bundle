@@ -21,7 +21,11 @@ final class OAuthUserResolver
     {
     }
 
-    public function resolve(string $provider, ResourceOwnerInterface $identity, ?UserInterface $linkTo = null): UserInterface
+    /**
+     * @param ?string $verifiedEmail an email the provider has verified (VerifiedEmail). When it matches an
+     *                               existing account, the provider is connected to that account instead of refused.
+     */
+    public function resolve(string $provider, ResourceOwnerInterface $identity, ?UserInterface $linkTo = null, ?string $verifiedEmail = null): UserInterface
     {
         $subject = (string) $identity->getId();
         if ('' === $provider || '' === $subject) {
@@ -31,7 +35,7 @@ final class OAuthUserResolver
             throw new \LogicException('The configured user must implement OAuthIdentifiersInterface and use OAuthIdentifiersTrait.');
         }
         try {
-            return $this->entityManager->wrapInTransaction(function () use ($provider, $subject, $identity, $linkTo): UserInterface {
+            return $this->entityManager->wrapInTransaction(function () use ($provider, $subject, $identity, $linkTo, $verifiedEmail): UserInterface {
                 $connection = $this->entityManager->getConnection();
                 if ($connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
                     // Serialize claims to a provider identity even when it has no database row yet.
@@ -71,6 +75,19 @@ final class OAuthUserResolver
                     ->where('LOWER(u.email) = :email')->setParameter('email', mb_strtolower($email))->setMaxResults(1)
                     ->getQuery()->getOneOrNullResult();
                 if (null !== $collision) {
+                    // The provider vouches that this person owns the address: connect it to that account.
+                    if (null !== $verifiedEmail && 0 === strcasecmp(trim($verifiedEmail), $email) && $collision instanceof OAuthIdentifiersInterface) {
+                        if ($connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
+                            $this->entityManager->lock($collision, LockMode::PESSIMISTIC_WRITE);
+                        }
+                        $this->entityManager->refresh($collision);
+                        if (null !== $collision->getIdentifierData($provider)) {
+                            throw new CustomUserMessageAuthenticationException('A different account from this provider is already connected to the account with this email.');
+                        }
+                        $collision->setIdentifier($provider, $subject);
+
+                        return $collision;
+                    }
                     throw new CustomUserMessageAuthenticationException('An account already uses this email. Sign in with your existing method, then connect this provider in Account settings.');
                 }
                 $user = new $this->userClass();

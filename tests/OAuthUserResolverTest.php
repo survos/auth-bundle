@@ -72,6 +72,36 @@ final class OAuthUserResolverTest extends TestCase
         $this->resolver->resolve('github', $this->identity('456', 'READER@example.org'));
     }
 
+    public function testVerifiedEmailConnectsTheProviderToTheExistingAccount(): void
+    {
+        $user = $this->resolver->resolve('google', $this->identity('123', 'reader@example.org'));
+        $id = $user->id;
+        $this->em->clear();
+        $same = $this->resolver->resolve('github', $this->identity('456', 'READER@example.org'), null, 'reader@example.org');
+        self::assertSame($id, $same->id);
+        self::assertSame(['id' => '456'], $same->getIdentifierData('github'));
+        self::assertSame(['id' => '123'], $same->getIdentifierData('google'));
+        $this->em->flush();
+        $this->em->clear();
+        // Either provider now signs in to the same account.
+        self::assertSame($id, $this->resolver->resolve('github', $this->identity('456', 'reader@example.org'))->id);
+        self::assertSame(1, $this->em->getRepository(ResolverUser::class)->count([]));
+    }
+
+    public function testVerifiedEmailForAnotherAddressDoesNotLink(): void
+    {
+        $this->resolver->resolve('google', $this->identity('123', 'reader@example.org'));
+        $this->expectExceptionMessage('existing method');
+        $this->resolver->resolve('github', $this->identity('456', 'reader@example.org'), null, 'someone@else.org');
+    }
+
+    public function testVerifiedEmailNeverReplacesAnotherIdentityFromTheSameProvider(): void
+    {
+        $this->resolver->resolve('google', $this->identity('123', 'reader@example.org'));
+        $this->expectExceptionMessage('different account from this provider');
+        $this->resolver->resolve('google', $this->identity('999', 'reader@example.org'), null, 'reader@example.org');
+    }
+
     public function testExplicitLinkPreservesUserAndAllowsDifferentProviderEmail(): void
     {
         $user = $this->resolver->resolve('google', $this->identity('123', 'reader@example.org'));

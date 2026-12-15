@@ -7,6 +7,7 @@ namespace Survos\AuthBundle\Security;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Security\Authenticator\OAuth2Authenticator;
 use Survos\AuthBundle\Service\OAuthUserResolver;
+use Survos\AuthBundle\Service\VerifiedEmail;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -31,6 +32,7 @@ final class Authenticator extends OAuth2Authenticator implements AuthenticationE
     public function __construct(
         private ClientRegistry $clientRegistry,
         private OAuthUserResolver $userResolver,
+        private VerifiedEmail $verifiedEmail,
         private RouterInterface $router,
         private TokenStorageInterface $tokenStorage,
         private string $newUserRedirectRoute,
@@ -53,6 +55,7 @@ final class Authenticator extends OAuth2Authenticator implements AuthenticationE
         $client = $this->clientRegistry->getClient($provider);
         $accessToken = $this->fetchAccessToken($client);
         $identity = $client->fetchUserFromToken($accessToken);
+        $verifiedEmail = $this->verifiedEmail->for($provider, $client, $accessToken, $identity);
         $linkTo = null;
         if (null !== $pending) {
             $linkTo = $this->tokenStorage->getToken()?->getUser();
@@ -67,7 +70,7 @@ final class Authenticator extends OAuth2Authenticator implements AuthenticationE
 
         return new SelfValidatingPassport(new UserBadge(
             $provider.':'.$identity->getId(),
-            fn () => $this->userResolver->resolve($provider, $identity, $linkTo),
+            fn () => $this->userResolver->resolve($provider, $identity, $linkTo, $verifiedEmail),
         ));
     }
 

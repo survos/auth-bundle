@@ -93,6 +93,8 @@ class SurvosAuthBundle extends AbstractSurvosBundle
                 ->setAutoconfigured(true);
         }
 
+        $builder->autowire(Service\VerifiedEmail::class)
+            ->setArgument('$enabled', $config['link_verified_email']);
         $builder->autowire(Service\OAuthUserResolver::class)
             ->setArgument('$userClass', $config['user_class']);
         $builder->autowire(Service\OidcUserResolver::class)
@@ -205,6 +207,7 @@ class SurvosAuthBundle extends AbstractSurvosBundle
                     ->booleanNode('backchannel_logout')->defaultFalse()->end()
                 ->end()
             ->end()
+            ->booleanNode('link_verified_email')->defaultTrue()->info('Sign-in with a provider that verified the email (Google; GitHub with the user:email scope) connects to the account with that email instead of refusing.')->end()
             ->scalarNode('login_route')->defaultValue('app_login')->end()
             ->scalarNode('new_user_redirect_route')->defaultValue('oauth_profile')->end()
             ->scalarNode('production_url_base')->defaultNull()->end()
