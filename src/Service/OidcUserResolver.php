@@ -33,6 +33,7 @@ final class OidcUserResolver
         private OAuthUserResolver $oauthUserResolver,
         private EntityManagerInterface $entityManager,
         private string $userClass,
+        private ?OidcVerifiedSignIn $verifiedSignIn = null,
     ) {
     }
 
@@ -48,7 +49,13 @@ final class OidcUserResolver
      */
     public function resolve(string $provider, array $claims): UserInterface
     {
-        return $this->oauthUserResolver->resolve($provider, new GenericResourceOwner($claims, 'sub'), $this->findLinkableUser($provider, $claims));
+        $user = $this->oauthUserResolver->resolve($provider, new GenericResourceOwner($claims, 'sub'), $this->findLinkableUser($provider, $claims));
+        $email = $claims['email'] ?? null;
+        if (true === ($claims['email_verified'] ?? false) && \is_string($email) && '' !== trim($email)) {
+            $this->verifiedSignIn?->remember($user, $provider, mb_strtolower(trim($email)));
+        }
+
+        return $user;
     }
 
     /** The account a verified email names, unless it is already linked to this provider. */

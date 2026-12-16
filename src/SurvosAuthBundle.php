@@ -97,6 +97,8 @@ class SurvosAuthBundle extends AbstractSurvosBundle
             ->setArgument('$enabled', $config['link_verified_email']);
         $builder->autowire(Service\OAuthUserResolver::class)
             ->setArgument('$userClass', $config['user_class']);
+        $builder->autowire(Service\OidcVerifiedSignIn::class)
+            ->setAutoconfigured(true);
         $builder->autowire(Service\OidcUserResolver::class)
             ->setArgument('$userClass', $config['user_class']);
         $builder->autowire(Security\OidcUserProvider::class)
