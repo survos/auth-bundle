@@ -31,7 +31,7 @@ final class ProfileController
         private UserPasswordHasherInterface $passwordHasher,
         private CsrfTokenManagerInterface $csrf,
         private RouterInterface $router,
-        private ClientRegistry $clients,
+        private ?ClientRegistry $clients = null,
     ) {
     }
 
@@ -64,7 +64,7 @@ final class ProfileController
 
         return new Response($this->twig->render('@SurvosAuth/profile.html.twig', [
             'supportsPassword' => $supportsPassword, 'error' => $error,
-            'clientKeys' => $this->clients->getEnabledClientKeys(),
+            'clientKeys' => $this->clients?->getEnabledClientKeys() ?? [],
         ]), null === $error ? Response::HTTP_OK : Response::HTTP_UNPROCESSABLE_ENTITY);
     }
 

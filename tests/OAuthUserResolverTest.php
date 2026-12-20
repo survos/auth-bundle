@@ -24,6 +24,10 @@ final class OAuthUserResolverTest extends TestCase
 
     protected function setUp(): void
     {
+        if (!interface_exists(ResourceOwnerInterface::class)) {
+            self::markTestSkipped('Requires league/oauth2-client.');
+        }
+
         $config = ORMSetup::createAttributeMetadataConfiguration([__DIR__], true);
         $config->enableNativeLazyObjects(true);
         $this->em = new EntityManager(DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]), $config);

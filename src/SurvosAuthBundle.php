@@ -45,6 +45,11 @@ class SurvosAuthBundle extends AbstractSurvosBundle
         // otherwise healthy. build() already chained; this one did not.
         parent::loadExtension($config, $container, $builder);
 
+        $hasOAuth = $builder->hasExtension('knpu_oauth2_client');
+        if (!$hasOAuth && !empty($config['providers'])) {
+            throw new \LogicException(AuthService::OAUTH_REQUIRED);
+        }
+
         $this->captureRouteConfig($config);
         $this->registerRouteLoader($builder);
 
@@ -68,7 +73,8 @@ class SurvosAuthBundle extends AbstractSurvosBundle
         $container->services()->alias(AuthService::class, $serviceId);
         $builder->autowire($serviceId, AuthService::class)
             ->setArgument('$userClass', $config['user_class'])
-            ->setArgument('$clientRegistry', new Reference('knpu.oauth2.registry'))
+            ->setArgument('$clientRegistry', $hasOAuth ? new Reference('knpu.oauth2.registry') : null)
+            ->setArgument('$authenticator', $hasOAuth ? new Reference(Authenticator::class) : null)
             ->setArgument('$logger', new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE))
             ->setArgument('$config', $config)
 //            ->setArgument('$entityManager', new Reference('doctrine.orm.entity_manager'))
@@ -106,14 +112,16 @@ class SurvosAuthBundle extends AbstractSurvosBundle
             ->setArgument('$providerKey', $config['oidc']['provider_key'])
             ->setArgument('$identifierProperty', $config['oidc']['identifier_property']);
 
-        $definition = $builder->autowire(Authenticator::class)
-            ->setAutowired(true)
-            ->setAutoconfigured(true)
-            ->setArgument('$clientRegistry', new Reference('knpu.oauth2.registry'))
-            ->setArgument('$router', new Reference('router'))
-            ->setArgument('$newUserRedirectRoute', $config['new_user_redirect_route'])
-            ->setArgument('$loginRoute', $config['login_route'])
-        ;
+        if ($hasOAuth) {
+            $builder->autowire(Authenticator::class)
+                ->setAutowired(true)
+                ->setAutoconfigured(true)
+                ->setArgument('$clientRegistry', new Reference('knpu.oauth2.registry'))
+                ->setArgument('$router', new Reference('router'))
+                ->setArgument('$newUserRedirectRoute', $config['new_user_redirect_route'])
+                ->setArgument('$loginRoute', $config['login_route'])
+            ;
+        }
 
         // SurvosTabler is optional; only wire the admin-navbar menu when it's installed.
         if (trait_exists(\Survos\TablerBundle\Menu\MenuBuilderTrait::class)) {
@@ -145,7 +153,6 @@ class SurvosAuthBundle extends AbstractSurvosBundle
             ->setAutowired(true)
             ->setAutoconfigured(true) // avoid setContainer() injection
 //            ->setArgument('$authService', new Reference($serviceId))
-            ->setArgument('$clientRegistry', new Reference('knpu.oauth2.registry'))
 //            ->setArgument('$userAuthenticator', new Reference('security.user_authenticator'))
 //            ->setArgument('$logger', new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE))
             ->setPublic(true);

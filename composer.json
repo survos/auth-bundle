@@ -12,7 +12,6 @@
     "require": {
         "php": "^8.5",
         "doctrine/orm": "^3.7",
-        "knpuniversity/oauth2-client-bundle": "^2.20",
         "symfony/config": "^7.4||^8.1",
         "symfony/console": "^7.4||^8.1",
         "symfony/dependency-injection": "^7.4||^8.1",
@@ -29,7 +28,6 @@
     "require-dev": {
         "phpstan/phpstan": "^2.0",
         "doctrine/doctrine-bundle": "^3.4",
-        "stevenmaguire/oauth2-dropbox": "^3.1",
         "web-token/jwt-library": "^4.0"
     },
     "autoload": {
@@ -50,6 +48,7 @@
     "config": {},
     "prefer-stable": true,
     "suggest": {
+        "knpuniversity/oauth2-client-bundle": "^2.20 for social login",
         "web-token/jwt-library": "^4.0, required when enabling survos_auth.oidc or survos_auth.resources",
         "symfony/http-client": "Required for resource issuer discovery"
     }

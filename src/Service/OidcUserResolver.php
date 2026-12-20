@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Survos\AuthBundle\Service;
 
 use Doctrine\ORM\EntityManagerInterface;
-use League\OAuth2\Client\Provider\GenericResourceOwner;
 use Survos\AuthBundle\Traits\OAuthIdentifiersInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
@@ -49,7 +48,12 @@ final class OidcUserResolver
      */
     public function resolve(string $provider, array $claims): UserInterface
     {
-        $user = $this->oauthUserResolver->resolve($provider, new GenericResourceOwner($claims, 'sub'), $this->findLinkableUser($provider, $claims));
+        $user = $this->oauthUserResolver->resolveIdentity(
+            $provider,
+            is_string($claims['sub'] ?? null) ? $claims['sub'] : '',
+            $claims['email'] ?? null,
+            $this->findLinkableUser($provider, $claims),
+        );
         $email = $claims['email'] ?? null;
         if (true === ($claims['email_verified'] ?? false) && \is_string($email) && '' !== trim($email)) {
             $this->verifiedSignIn?->remember($user, $provider, mb_strtolower(trim($email)));

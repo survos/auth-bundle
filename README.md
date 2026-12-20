@@ -6,6 +6,10 @@ Symfony bundle for OAuth login and provider-driven onboarding UX.
 composer req survos/auth-bundle
 ```
 
+Native Symfony OIDC uses Symfony HttpClient and requires `web-token/jwt-library` for token verification.
+For social OAuth login or account linking, install `composer require knpuniversity/oauth2-client-bundle`
+and the provider's client. Enable KnpUOAuth2ClientBundle if Flex did not register it.
+
 ## Configuration Model
 
 Use `survos_auth` as the canonical config. The bundle prepends `knpu_oauth2_client` client config automatically.

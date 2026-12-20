@@ -23,6 +23,7 @@ use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Http\SecurityRequestAttributes;
 
+#[\PHPUnit\Framework\Attributes\RequiresClass(ClientRegistry::class)]
 final class AuthenticatorTest extends TestCase
 {
     private function request(string $query = ''): Request

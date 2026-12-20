@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Survos\AuthBundle\Controller;
 
-use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use Survos\AuthBundle\Security\Authenticator;
 use Survos\AuthBundle\Service\AuthService;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -26,7 +25,6 @@ final class OAuthController
     public function __construct(
         private AuthService $baseService,
         private RouterInterface $router,
-        private ClientRegistry $clientRegistry,
         private Environment $twig,
         private TokenStorageInterface $tokenStorage,
         private CsrfTokenManagerInterface $csrf,
@@ -43,6 +41,7 @@ final class OAuthController
     #[Route('/provider/{providerKey}', name: 'oauth_provider', methods: ['GET'])]
     public function providerDetail(string $providerKey): Response
     {
+        $this->baseService->getClientRegistry();
         $providers = $this->baseService->getCombinedOauthData();
         $provider = $providers[$providerKey] ?? throw new NotFoundHttpException('Unknown OAuth provider.');
         $details = $this->baseService->getOauthClients()[$providerKey] ?? null;
@@ -62,13 +61,14 @@ final class OAuthController
             'provider' => $provider, 'providers' => $providers, 'providerKey' => $providerKey,
             'urls' => $details['provider'] ?? [], 'package' => $package,
             'classExists' => class_exists($provider['class']),
-            'isConfigured' => in_array($providerKey, $this->clientRegistry->getEnabledClientKeys(), true),
+            'isConfigured' => in_array($providerKey, $this->baseService->getClientRegistry()->getEnabledClientKeys(), true),
         ]));
     }
 
     #[Route('/providers', name: 'oauth_providers', methods: ['GET'])]
     public function providers(): Response
     {
+        $this->baseService->getClientRegistry();
         $providers = $this->baseService->getCombinedOauthData();
 
         return new Response($this->twig->render('@SurvosAuth/oauth/providers.html.twig', ['providers' => $providers, 'clients' => $providers]));
@@ -77,6 +77,7 @@ final class OAuthController
     #[Route('/social_login/{clientKey}', name: 'oauth_connect_start', methods: ['GET'])]
     public function connectAction(Request $request, string $clientKey): Response
     {
+        $this->baseService->getClientRegistry();
         $request->getSession()->remove(Authenticator::LINK_SESSION);
 
         return $this->begin($clientKey);
@@ -93,7 +94,7 @@ final class OAuthController
         $response = $this->begin($clientKey);
         $request->getSession()->set(Authenticator::LINK_SESSION, [
             'provider' => $clientKey, 'user' => $user->getUserIdentifier(), 'expires' => time() + 600,
-            'state' => $this->clientRegistry->getClient($clientKey)->getOAuth2Provider()->getState(),
+            'state' => $this->baseService->getClientRegistry()->getClient($clientKey)->getOAuth2Provider()->getState(),
         ]);
 
         return $response;
@@ -102,16 +103,17 @@ final class OAuthController
     #[Route('/connect/controller/{clientKey}', name: 'oauth_connect_check', methods: ['GET'])]
     public function connectCheckWithController(): never
     {
+        $this->baseService->getClientRegistry();
         throw new \LogicException('Register Survos\\AuthBundle\\Security\\Authenticator on the application firewall.');
     }
 
     private function begin(string $clientKey): RedirectResponse
     {
-        if (!in_array($clientKey, $this->clientRegistry->getEnabledClientKeys(), true)) {
+        if (!in_array($clientKey, $this->baseService->getClientRegistry()->getEnabledClientKeys(), true)) {
             throw new NotFoundHttpException('This OAuth provider is not configured.');
         }
         $scopes = $this->baseService->getProviderScopes($clientKey);
 
-        return $this->clientRegistry->getClient($clientKey)->redirect($scopes);
+        return $this->baseService->getClientRegistry()->getClient($clientKey)->redirect($scopes);
     }
 }

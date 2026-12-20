@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Survos\AuthBundle\Service;
 
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
-use KnpU\OAuth2ClientBundle\DependencyInjection\ProviderFactory;
 use League\OAuth2\Client\Provider\ResourceOwnerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -15,20 +14,17 @@ use Symfony\Component\Yaml\Yaml;
 
 class AuthService
 {
+    public const OAUTH_REQUIRED = 'For social OAuth login, run "composer require knpuniversity/oauth2-client-bundle" and enable KnpUOAuth2ClientBundle.';
+
     public function __construct(
         private string $userClass,
         private array $config,
-        private ClientRegistry $clientRegistry,
+        private ?ClientRegistry $clientRegistry = null,
         private ?LoggerInterface $logger = null,
         private ?RequestStack $requestStack = null,
         private ?OAuthUserResolver $userResolver = null,
         private ?\Survos\AuthBundle\Security\Authenticator $authenticator = null,
-
-        //        private ProviderFactory $provider
     ) {
-        //        $this->clientRegistry = $clientRegistry;
-        //        $this->provider = $provider;
-        //        $this->userClass = $userClass;
     }
 
     public function allowLogin(): bool
@@ -43,12 +39,12 @@ class AuthService
 
     public function getOauthClientKeys(): ?array
     {
-        return $this->clientRegistry->getEnabledClientKeys();
+        return $this->clientRegistry?->getEnabledClientKeys() ?? [];
     }
 
     public function getProviderUser(string $clientKey, string $accessToken)
     {
-        if (!$client = $this->clientRegistry->getClient($clientKey)) {
+        if (!$client = $this->getClientRegistry()->getClient($clientKey)) {
             $this->logger->error('bad client '.$clientKey);
         }
         assert($client, 'bad client '.$clientKey);
@@ -79,16 +75,20 @@ class AuthService
 
     public function getOauthClients($all = false): array
     {
+        if (null === $this->clientRegistry) {
+            return [];
+        }
+
         // links to accont info
         $providers = $this->getOAuthProviderUrls();
 
         // really need to get all TYPES (facebookId, etc.), then group the clients under them, plus have the provider data.
         // eventually we'll want an admin client to display the related apps
 
-        $keys = $this->clientRegistry->getEnabledClientKeys();
+        $keys = $this->getOauthClientKeys();
 
         return array_combine($keys, array_map(function ($key) use ($providers) {
-            $client = $this->clientRegistry->getClient($key);
+            $client = $this->getClientRegistry()->getClient($key);
             $provider = $client->getOAuth2Provider();
             $clientId = $this->accessProtected($client->getOAuth2Provider(), 'clientId');
             try {
@@ -115,7 +115,7 @@ class AuthService
 
     public function getClientRegistry(): ClientRegistry
     {
-        return $this->clientRegistry;
+        return $this->clientRegistry ?? throw new \LogicException(self::OAUTH_REQUIRED);
     }
 
     public function getProviderScopes(string $provider): array
@@ -135,7 +135,7 @@ class AuthService
 
     public function getAuthenticator(): \Survos\AuthBundle\Security\Authenticator
     {
-        return $this->authenticator ?? throw new \LogicException('OAuth authenticator is not configured.');
+        return $this->authenticator ?? throw new \LogicException(self::OAUTH_REQUIRED);
     }
 
     // the hand-curated list of URLs.  Written by hand
@@ -225,8 +225,8 @@ class AuthService
 
         // go through all the providers and look for their TYPE
         $providerClients = [];
-        foreach ($this->clientRegistry->getEnabledClientKeys() as $key) {
-            $client = $this->clientRegistry->getClient($key);
+        foreach ($this->getOauthClientKeys() as $key) {
+            $client = $this->getClientRegistry()->getClient($key);
             $clientProvider = $client->getOAuth2Provider();
             $class = get_class($client); // the Knpu class
             $providerClass = get_class($clientProvider);

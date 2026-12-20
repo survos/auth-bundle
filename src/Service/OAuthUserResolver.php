@@ -27,7 +27,17 @@ final class OAuthUserResolver
      */
     public function resolve(string $provider, ResourceOwnerInterface $identity, ?UserInterface $linkTo = null, ?string $verifiedEmail = null): UserInterface
     {
-        $subject = (string) $identity->getId();
+        return $this->resolveIdentity(
+            $provider,
+            (string) $identity->getId(),
+            method_exists($identity, 'getEmail') ? $identity->getEmail() : ($identity->toArray()['email'] ?? null),
+            $linkTo,
+            $verifiedEmail,
+        );
+    }
+
+    public function resolveIdentity(string $provider, string $subject, mixed $email, ?UserInterface $linkTo = null, ?string $verifiedEmail = null): UserInterface
+    {
         if ('' === $provider || '' === $subject) {
             throw new CustomUserMessageAuthenticationException('The provider did not supply an account identifier.');
         }
@@ -35,7 +45,7 @@ final class OAuthUserResolver
             throw new \LogicException('The configured user must implement OAuthIdentifiersInterface and use OAuthIdentifiersTrait.');
         }
         try {
-            return $this->entityManager->wrapInTransaction(function () use ($provider, $subject, $identity, $linkTo, $verifiedEmail): UserInterface {
+            return $this->entityManager->wrapInTransaction(function () use ($provider, $subject, $email, $linkTo, $verifiedEmail): UserInterface {
                 $connection = $this->entityManager->getConnection();
                 if ($connection->getDatabasePlatform() instanceof PostgreSQLPlatform) {
                     // Serialize claims to a provider identity even when it has no database row yet.
@@ -65,8 +75,6 @@ final class OAuthUserResolver
 
                     return $linkTo;
                 }
-                $data = $identity->toArray();
-                $email = method_exists($identity, 'getEmail') ? $identity->getEmail() : ($data['email'] ?? null);
                 if (!is_string($email) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     throw new CustomUserMessageAuthenticationException('The provider did not supply an email address. Please use email registration or another provider.');
                 }
