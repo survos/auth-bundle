@@ -30,6 +30,31 @@ final class OptionalOAuthTest extends TestCase
         $extension->load([['providers' => ['github' => ['client_id' => 'test']]]], $builder);
     }
 
+    public function testOAuthIsDetectedBeforeSymfonyIsolatesTheExtension(): void
+    {
+        $container = new ContainerBuilder();
+        $container->setParameter('kernel.bundles', []);
+        $container->setParameter('kernel.environment', 'test');
+        $container->setParameter('kernel.debug', false);
+        $container->registerExtension(new class extends \Symfony\Component\DependencyInjection\Extension\Extension {
+            public function getAlias(): string
+            {
+                return 'knpu_oauth2_client';
+            }
+
+            public function load(array $configs, ContainerBuilder $container): void
+            {
+            }
+        });
+        $extension = (new SurvosAuthBundle())->getContainerExtension();
+        $container->registerExtension($extension);
+        $container->loadFromExtension('survos_auth', ['providers' => ['github' => ['client_id' => 'test']]]);
+        (new \Symfony\Component\DependencyInjection\Compiler\MergeExtensionConfigurationPass())->process($container);
+
+        self::assertTrue($container->hasDefinition(Authenticator::class));
+        self::assertSame('knpu.oauth2.registry', (string) $container->getDefinition('survos_auth.base_service')->getArgument('$clientRegistry'));
+    }
+
     public function testLoginWorksWithoutSocialClientsUntilOneIsRequested(): void
     {
         $auth = new AuthService('App\Entity\User', ['allow_login' => 'all']);

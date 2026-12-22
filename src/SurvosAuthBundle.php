@@ -27,6 +27,8 @@ class SurvosAuthBundle extends AbstractSurvosBundle
 {
     use HasConfigurableRoutes;
 
+    private bool $oauthEnabled = false;
+
     protected string $extensionAlias = 'survos_auth';
 
     public function build(ContainerBuilder $container): void
@@ -45,7 +47,7 @@ class SurvosAuthBundle extends AbstractSurvosBundle
         // otherwise healthy. build() already chained; this one did not.
         parent::loadExtension($config, $container, $builder);
 
-        $hasOAuth = $builder->hasExtension('knpu_oauth2_client');
+        $hasOAuth = $this->oauthEnabled;
         if (!$hasOAuth && !empty($config['providers'])) {
             throw new \LogicException(AuthService::OAUTH_REQUIRED);
         }
@@ -410,7 +412,9 @@ class SurvosAuthBundle extends AbstractSurvosBundle
     {
         $this->prependSecurity($builder);
 
-        if ($builder->hasExtension('knpu_oauth2_client')) {
+        // Only prepend sees all registered extensions. Symfony isolates each bundle during load.
+        $this->oauthEnabled = $builder->hasExtension('knpu_oauth2_client');
+        if ($this->oauthEnabled) {
             $providers = [];
             foreach ($builder->getExtensionConfig($this->extensionAlias) as $config) {
                 if (!isset($config['providers']) || !is_array($config['providers'])) {
